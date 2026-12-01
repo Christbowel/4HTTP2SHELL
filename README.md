@@ -1,6 +1,6 @@
 # 4HTTP2SHELL
 
-**Cacti 1.2.31 — Guest-to-RCE (Unauthenticated)**
+**Cacti 1.2.31 Unauthenticated Remote Code Execution**
 
 GHSA-5x85-g4vc-gq53
 
@@ -8,13 +8,21 @@ GHSA-5x85-g4vc-gq53
 
 ## Vulnerability
 
-A three-step chain in Cacti 1.2.31 allows an unauthenticated attacker to achieve Remote Code Execution through the guest account. No credentials are needed — only guest access (enabled by default in many deployments).
+This is a full kill chain. Three HTTP requests turn a default Cacti install into a remote shell. Zero credentials needed. The guest account does all the work.
 
-**Step 1 — Setting poisoning** (`auth_profile.php`). The `update_data` action allows the guest user to write arbitrary values into `settings_user`. The setting `preview_graphs_per_page` is stored raw — no `FILTER_VALIDATE_INT`, no type check. The CSRF token required for the POST can be extracted from any page response.
+The guest user can write to the database without any validation. The poisoned value gets injected into a raw SQL query. The SQL query overwrites a command that the poller executes blindly. Game over.
 
-**Step 2 — Second-order SQL injection** (`graph_view.php`). When the `graphs` parameter is absent from the request, `validate_store_request_vars()` loads the default from `read_user_setting('preview_graphs_per_page')` — the poisoned value. The filter is only applied to `$_REQUEST` values, never to defaults. The poisoned string lands in a `LIMIT` clause, and PDO's emulated prepares (default in PHP) allow stacked statements. The appended `UPDATE poller_item SET arg1=...` executes.
+**Step 1: Poison** (`auth_profile.php`)
 
-**Step 3 — Code execution** (`graph_realtime.php`). The realtime poller reads `poller_item.arg1` for the data sources linked to a graph and passes it to `exec_poll()` → `popen()`. The attacker's command runs as `www-data`.
+The guest user writes an arbitrary value into `settings_user` via `update_data`. The setting `preview_graphs_per_page` has no `FILTER_VALIDATE_INT`. No type check. No sanitization. The value goes straight into the database. The CSRF token can be extracted from any page.
+
+**Step 2: Inject** (`graph_view.php`)
+
+The poisoned value lands in a SQL `LIMIT` clause. The filter only validates `$_REQUEST` values. It never validates defaults. PDO emulated prepares allow stacked statements. The attacker appends `UPDATE poller_item SET arg1=...` and it executes.
+
+**Step 3: Execute** (`graph_realtime.php`)
+
+The realtime poller reads `poller_item.arg1` and passes it directly to `popen()`. The attacker's command runs as `www-data`. Full RCE.
 
 ![Cacti 1.2.31](cacti-login-page.png)
 
@@ -33,7 +41,7 @@ Wait until the logs show `Poller items: 5`:
 docker compose logs -f cacti
 ```
 
-Cacti will be available at **http://localhost:8880/cacti/**
+Cacti runs at **http://localhost:8880/cacti/**
 
 ## Usage
 
@@ -42,15 +50,15 @@ pip install requests
 python3 exploit.py http://localhost:8880/cacti
 ```
 
-The exploit:
+The exploit does everything automatically:
 1. Checks guest access
 2. Extracts a CSRF token
-3. Auto-discovers a valid `local_graph_id`
+3. Finds a valid `local_graph_id`
 4. Poisons `preview_graphs_per_page` with a stacked SQL UPDATE
 5. Triggers the second-order SQLi via the graph preview page
 6. Triggers command execution via the realtime poller
 
-An interactive pseudo-shell is provided. Each command costs 6 HTTP requests (poison → sqli → exec → write → copy → fetch).
+You get an interactive shell. Each command sends 6 HTTP requests.
 
 ```
 $ python3 exploit.py http://target/cacti
@@ -72,7 +80,7 @@ $ python3 exploit.py http://target/cacti
 
 ## Disclaimer
 
-This tool is provided for **authorized security testing and educational purposes only**. Use it only against systems you own or have explicit written permission to test. Unauthorized access to computer systems is illegal. The author assumes no liability for misuse of this software. By using this tool you agree that you are solely responsible for your actions.
+This tool is for **authorized security testing and educational purposes only**. Only use it against systems you own or have explicit written permission to test. Unauthorized access to computer systems is illegal. The author takes no responsibility for misuse. You are responsible for your own actions.
 
 ## Author
 

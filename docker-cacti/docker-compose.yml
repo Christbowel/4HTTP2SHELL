@@ -1,0 +1,53 @@
+version: '3.8'
+
+services:
+  db:
+    image: mariadb:10.11
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpass
+      MYSQL_DATABASE: cacti
+      MYSQL_USER: cactiuser
+      MYSQL_PASSWORD: cactiuser
+    volumes:
+      - db_data:/var/lib/mysql
+      - ./mariadb.cnf:/etc/mysql/conf.d/cacti.cnf:ro
+    command: >
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      --max_heap_table_size=128M
+      --tmp_table_size=128M
+      --join_buffer_size=128M
+      --innodb_buffer_pool_size=512M
+      --innodb_flush_log_at_timeout=3
+      --innodb_read_io_threads=32
+      --innodb_write_io_threads=16
+      --innodb_io_capacity=5000
+      --innodb_io_capacity_max=10000
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  cacti:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8880:80"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - cacti_rra:/opt/cacti/rra
+      - cacti_log:/opt/cacti/log
+    environment:
+      DB_HOST: db
+      DB_NAME: cacti
+      DB_USER: cactiuser
+      DB_PASS: cactiuser
+
+volumes:
+  db_data:
+  cacti_rra:
+  cacti_log:
